@@ -1,3 +1,4 @@
+[Console]::InputEncoding  = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 # 0. Sikre skrivbar arbeidsmappe (unngå C:\Windows\System32)
@@ -160,14 +161,17 @@ if ($speakerFil) {
     Write-Host "Aktiv referansestemme: $speakerFil" -ForegroundColor DarkGray
 }
 
-# 6. Interaktiv tekst-prompt (100 % offline mot lokale GGUF-filer)
+# 6. Interaktiv tekst-prompt (offline mot lokale GGUF-filer)
 while ($true) {
     $tekst = Read-Host "`nTekst"
-    if ($tekst -eq "exit" -or $tekst -eq "quit") { break }
-    if ([string]::IsNullOrWhiteSpace($tekst)) { continue }
+    if ($null -eq $tekst) { break }
+
+    $trimmet = $tekst.Trim()
+    if ($trimmet -match '^(/?(exit|quit|avslutt)|q)$') { break }
+    if ([string]::IsNullOrWhiteSpace($trimmet)) { continue }
 
     # Innebygde hurtigkommandoer
-    if ($tekst -eq "/gjenta") {
+    if ($trimmet -eq "/gjenta") {
         if ((Test-Path $fil) -and (Get-Item $fil).Length -gt 44) {
             (New-Object Media.SoundPlayer $fil).PlaySync()
         } else {
@@ -176,8 +180,8 @@ while ($true) {
         continue
     }
 
-    if ($tekst -like "/stemme*") {
-        $arg = ($tekst -replace '^/stemme\s*', '').Trim('"').Trim()
+    if ($trimmet -like "/stemme*") {
+        $arg = ($trimmet -replace '^/stemme\s*', '').Trim('"').Trim()
         if ($arg -eq "av" -or [string]::IsNullOrWhiteSpace($arg)) {
             $speakerFil = $null
             Write-Host "Tilbakestilt til standardstemme." -ForegroundColor Green
@@ -190,8 +194,8 @@ while ($true) {
         continue
     }
 
-    if ($tekst -like "/lagre*") {
-        $mål = ($tekst -replace '^/lagre\s*', '').Trim('"').Trim()
+    if ($trimmet -like "/lagre*") {
+        $mål = ($trimmet -replace '^/lagre\s*', '').Trim('"').Trim()
         if ([string]::IsNullOrWhiteSpace($mål)) {
             $mål = "$arbeidsMappe\norsk_$(Get-Date -Format 'yyyyMMdd_HHmmss').wav"
         }
@@ -202,8 +206,9 @@ while ($true) {
         continue
     }
 
-    $renTekst = Normaliser-NorskTekst $tekst
+    $renTekst = Normaliser-NorskTekst $trimmet
     $bolker = Del-OppSetninger $renTekst
+    $avbrutt = $false
 
     foreach ($bolk in $bolker) {
         Remove-Item $fil -ErrorAction SilentlyContinue
@@ -217,12 +222,25 @@ while ($true) {
 
         $i = 0
         while (-not $proc.HasExited) {
+            if ([Console]::KeyAvailable) {
+                $tast = [Console]::ReadKey($true)
+                if ($tast.Key -eq [ConsoleKey]::Escape) {
+                    $proc.Kill()
+                    $avbrutt = $true
+                    break
+                }
+            }
             Write-Host -NoNewline ("`r" + $frames[$i % $frames.Length] + " Genererer tale...")
             Start-Sleep -Milliseconds 150
             $i++
         }
         $proc.WaitForExit()
         Write-Host -NoNewline "`r                         `r"
+
+        if ($avbrutt) {
+            Write-Host "Avbrutt." -ForegroundColor Yellow
+            break
+        }
 
         if ((Test-Path $fil) -and (Get-Item $fil).Length -gt 44) {
             (New-Object Media.SoundPlayer $fil).PlaySync()
@@ -233,3 +251,6 @@ while ($true) {
         }
     }
 }
+
+Write-Host "Avsluttet." -ForegroundColor DarkGray
+return
